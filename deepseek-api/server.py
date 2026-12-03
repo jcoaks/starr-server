@@ -30,7 +30,11 @@ from openai import OpenAI
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("deepseek-api")
 
-API_TOKEN = os.environ["DEEPSEEK_API_TOKEN"]
+API_TOKEN = os.environ.get("DEEPSEEK_API_TOKEN", "")
+if not API_TOKEN:
+    # Con el token vacío, "Authorization: Bearer " (sin valor) pasaría la
+    # autenticación y cualquiera en la red podría gastar la cuenta.
+    raise SystemExit("DEEPSEEK_API_TOKEN está vacío o no definido: configúralo en el .env")
 PORT = int(os.environ.get("PORT", "8787"))
 BASE_URL = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
 DEFAULT_MODEL = os.environ.get("DEEPSEEK_DEFAULT_MODEL", "deepseek-flash")
