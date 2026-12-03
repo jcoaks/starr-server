@@ -25,7 +25,6 @@ SONARR_API_KEY = os.environ["SONARR_API_KEY"]
 PLEX_URL = os.environ.get("PLEX_URL", "http://host.docker.internal:32400")
 PLEX_TOKEN = os.environ.get("PLEX_TOKEN", "")
 
-# DeepSeek responde directo desde esta red: no hace falta pasar por warp.
 DEEPSEEK_MODEL = os.environ.get("DEEPSEEK_MODEL", "deepseek-flash")
 client = OpenAI(
     api_key=os.environ["DEEPSEEK_API_KEY"],
@@ -493,7 +492,7 @@ def get_history(chat_id: int) -> list:
     return conversations[chat_id]
 
 
-# ── Procesar con Claude ───────────────────────────────────
+# ── Procesar con el modelo ───────────────────────────────────
 
 def trim_history(history: list) -> None:
     """Recorta el historial a MAX_HISTORY sin partir pares tool_calls/tool.
@@ -510,7 +509,7 @@ def trim_history(history: list) -> None:
     history[:] = history[start:]
 
 
-def process_with_claude(chat_id: int, user_message: str) -> str:
+def process_message(chat_id: int, user_message: str) -> str:
     history = get_history(chat_id)
     turn_start = len(history)
     history.append({"role": "user", "content": user_message})
@@ -642,7 +641,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.chat.send_action("typing")
 
     try:
-        reply = process_with_claude(chat_id, user_msg)
+        reply = process_message(chat_id, user_msg)
         await update.message.reply_text(reply)
     except Exception as e:
         logger.error(f"Error: {e}")

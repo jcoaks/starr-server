@@ -1,12 +1,12 @@
-# claude-api
+# deepseek-api
 
 Servicio HTTP de la casa para pedirle textos a un LLM. Corre en starr-server
 (en el servidor `plexserver`) y es la única pieza que habla con la API de
 DeepSeek: usa la `DEEPSEEK_API_KEY` de starr-server y sale directo, sin proxy.
 
-> El nombre `claude-api` y el contrato de `/ask` vienen de cuando esto usaba
-> Claude de Anthropic por warp. Se mantuvieron para no romper a los servicios
-> que ya lo usan. La versión anterior vive en la rama `api-anthropic`.
+> Antes se llamaba `claude-api` y usaba Claude de Anthropic por warp. El
+> contrato de `/ask` y el puerto 8787 no cambiaron, para no romper a los
+> servicios que ya lo usan. La versión anterior vive en la rama `api-anthropic`.
 
 Cualquier app o servicio de la casa puede usarlo con una petición HTTP, sin
 API key, sin SDK y sin proxy propios. Hoy lo usa wan-monitor para
@@ -16,7 +16,7 @@ redactar sus avisos de Telegram.
 
 ```bash
 curl -s -X POST http://plexserver:8787/ask \
-  -H "Authorization: Bearer $CLAUDE_API_TOKEN" \
+  -H "Authorization: Bearer $DEEPSEEK_API_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"prompt": "Saluda en una frase corta", "effort": "low"}'
 ```
@@ -30,7 +30,7 @@ curl -s -X POST http://plexserver:8787/ask \
 
 | Desde dónde llamas | URL |
 |---|---|
-| Un contenedor del mismo `docker-compose` de starr-server | `http://claude-api:8787` |
+| Un contenedor del mismo `docker-compose` de starr-server | `http://deepseek-api:8787` |
 | Un contenedor de **otro** `docker-compose` en el mismo servidor | `http://host.docker.internal:8787` (ver nota abajo) |
 | El propio servidor (SSH) | `http://localhost:8787` |
 | Otro aparato de la red de la casa (Mac, etc.) | `http://plexserver:8787` o `http://192.168.0.150:8787` |
@@ -51,10 +51,10 @@ tenga acceso puede gastar en tu cuenta de DeepSeek.
 Cada petición a `/ask` lleva el secreto compartido en un header:
 
 ```
-Authorization: Bearer <CLAUDE_API_TOKEN>
+Authorization: Bearer <DEEPSEEK_API_TOKEN>
 ```
 
-El valor es el `CLAUDE_API_TOKEN` del `.env` de starr-server. Cada app lo
+El valor es el `DEEPSEEK_API_TOKEN` del `.env` de starr-server. Cada app lo
 guarda en su propio `.env` (nunca en el código ni en el repo). Si falta o no
 coincide, la respuesta es `401`.
 
@@ -67,7 +67,7 @@ verifica que DeepSeek responda: para eso hay que hacer un `/ask`.
 
 ### `POST /ask`
 
-Manda un mensaje a Claude y devuelve el texto de la respuesta. Cuerpo JSON
+Manda un mensaje al modelo y devuelve el texto de la respuesta. Cuerpo JSON
 (`Content-Type: application/json`), máximo 200 KB.
 
 | Campo | Tipo | Obligatorio | Default | Qué hace |
@@ -86,7 +86,7 @@ logs del servicio digan quién hizo cada pedido.
 
 | Campo | Qué es |
 |---|---|
-| `text` | La respuesta de Claude, en texto plano. Puede venir vacía. |
+| `text` | La respuesta del modelo, en texto plano. Puede venir vacía. |
 | `stop_reason` | Por qué terminó: `end_turn` (normal), `max_tokens` (se quedó sin tokens; el texto puede estar cortado o vacío), `refusal` (el filtro de contenido cortó la respuesta), `stop_sequence`. |
 | `request_id` | ID de la respuesta en DeepSeek, útil para depurar. |
 | `usage.input_tokens` / `usage.output_tokens` | Tokens consumidos (lo que se cobra). |
@@ -119,17 +119,17 @@ reintentarlos, lo hace ella (con una pausa de unos segundos).
 import os
 import requests
 
-CLAUDE_API_URL = os.environ.get("CLAUDE_API_URL", "http://plexserver:8787")
-CLAUDE_API_TOKEN = os.environ["CLAUDE_API_TOKEN"]
+DEEPSEEK_API_URL = os.environ.get("DEEPSEEK_API_URL", "http://plexserver:8787")
+DEEPSEEK_API_TOKEN = os.environ["DEEPSEEK_API_TOKEN"]
 
 
-def ask_claude(prompt: str, system: str | None = None, effort: str = "low",
+def ask_llm(prompt: str, system: str | None = None, effort: str = "low",
                max_tokens: int = 2048, timeout: float = 60) -> str | None:
-    """Devuelve el texto de Claude, o None si no hubo respuesta usable."""
+    """Devuelve el texto del modelo, o None si no hubo respuesta usable."""
     try:
         resp = requests.post(
-            f"{CLAUDE_API_URL}/ask",
-            headers={"Authorization": f"Bearer {CLAUDE_API_TOKEN}", "X-Caller": "mi-app"},
+            f"{DEEPSEEK_API_URL}/ask",
+            headers={"Authorization": f"Bearer {DEEPSEEK_API_TOKEN}", "X-Caller": "mi-app"},
             json={"prompt": prompt, "system": system, "effort": effort,
                   "max_tokens": max_tokens, "timeout": timeout},
             timeout=timeout + 5,  # un poco más que el del servicio, para recibir su 504
@@ -147,13 +147,13 @@ def ask_claude(prompt: str, system: str | None = None, effort: str = "low",
 ### JavaScript / TypeScript (Node 18+, desde un backend)
 
 ```js
-const CLAUDE_API_URL = process.env.CLAUDE_API_URL ?? "http://plexserver:8787";
+const DEEPSEEK_API_URL = process.env.DEEPSEEK_API_URL ?? "http://plexserver:8787";
 
-async function askClaude(prompt, { system, effort = "low", maxTokens = 2048, timeout = 60 } = {}) {
-  const resp = await fetch(`${CLAUDE_API_URL}/ask`, {
+async function askLlm(prompt, { system, effort = "low", maxTokens = 2048, timeout = 60 } = {}) {
+  const resp = await fetch(`${DEEPSEEK_API_URL}/ask`, {
     method: "POST",
     headers: {
-      "Authorization": `Bearer ${process.env.CLAUDE_API_TOKEN}`,
+      "Authorization": `Bearer ${process.env.DEEPSEEK_API_TOKEN}`,
       "Content-Type": "application/json",
       "X-Caller": "mi-app",
     },
@@ -161,7 +161,7 @@ async function askClaude(prompt, { system, effort = "low", maxTokens = 2048, tim
     signal: AbortSignal.timeout((timeout + 5) * 1000),
   });
   const data = await resp.json();
-  if (!resp.ok) throw new Error(`claude-api ${resp.status}: ${data.error}`);
+  if (!resp.ok) throw new Error(`deepseek-api ${resp.status}: ${data.error}`);
   if (data.stop_reason === "max_tokens" || data.stop_reason === "refusal" || !data.text) {
     throw new Error(`respuesta no usable (stop_reason=${data.stop_reason})`);
   }
@@ -173,7 +173,7 @@ async function askClaude(prompt, { system, effort = "low", maxTokens = 2048, tim
 
 - **Llámalo desde un backend, no desde el navegador.** El servicio no tiene
   CORS y el token quedaría expuesto en el código del frontend. Una app web
-  debe tener su propio servidor que guarde el token y llame a `claude-api`.
+  debe tener su propio servidor que guarde el token y llame a `deepseek-api`.
 - **No tiene memoria.** Cada `/ask` es independiente y solo acepta un mensaje.
   Para una conversación, la app guarda el historial y lo incluye en `prompt`
   (por ejemplo: "Conversación hasta ahora: ... Usuario: ..."), o resume lo
@@ -196,7 +196,7 @@ async function askClaude(prompt, { system, effort = "low", maxTokens = 2048, tim
   alto). Usa timeouts generosos (30-60 s) y
   muestra un indicador de "pensando" si hay un usuario esperando.
 - **Ten un plan B.** La API a veces falla o tarda: si la función de la app es
-  importante, que siga funcionando sin la respuesta de Claude (como hace
+  importante, que siga funcionando sin la respuesta del modelo (como hace
   wan-monitor, que manda el aviso estático).
 - **Costo.** Todo se cobra a la cuenta de DeepSeek de starr-server.
 
@@ -219,20 +219,20 @@ Configuración (en el `.env` de starr-server / `docker-compose.yml`):
 | Variable | Default | Para qué |
 |---|---|---|
 | `DEEPSEEK_API_KEY` | (obligatoria) | Key de DeepSeek, la misma que usa el bot de Telegram. |
-| `CLAUDE_API_TOKEN` | (obligatoria) | El secreto compartido que mandan las apps. |
-| `CLAUDE_DEFAULT_MODEL` | `deepseek-flash` | Modelo cuando el pedido no trae `model`. |
-| `CLAUDE_DEFAULT_MAX_TOKENS` | `1024` | `max_tokens` cuando el pedido no lo trae. |
-| `CLAUDE_MAX_TOKENS_CAP` | `4096` | Tope de `max_tokens` por pedido. |
-| `CLAUDE_DEFAULT_TIMEOUT` | `60` | `timeout` cuando el pedido no lo trae. |
+| `DEEPSEEK_API_TOKEN` | (obligatoria) | El secreto compartido que mandan las apps. |
+| `DEEPSEEK_DEFAULT_MODEL` | `deepseek-flash` | Modelo cuando el pedido no trae `model`. |
+| `DEEPSEEK_DEFAULT_MAX_TOKENS` | `1024` | `max_tokens` cuando el pedido no lo trae. |
+| `DEEPSEEK_MAX_TOKENS_CAP` | `4096` | Tope de `max_tokens` por pedido. |
+| `DEEPSEEK_DEFAULT_TIMEOUT` | `60` | `timeout` cuando el pedido no lo trae. |
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | URL base de la API. |
-| `CLAUDE_CONNECT_RETRIES` | `2` | Reintentos si la conexión falla. |
-| `CLAUDE_CONNECT_RETRY_DELAY` | `2` | Segundos entre esos reintentos. |
+| `DEEPSEEK_CONNECT_RETRIES` | `2` | Reintentos si la conexión falla. |
+| `DEEPSEEK_CONNECT_RETRY_DELAY` | `2` | Segundos entre esos reintentos. |
 
 Comandos útiles (en `~/starr-server`):
 
 ```bash
-docker compose up -d --build claude-api   # aplicar cambios de código
-docker logs -f claude-api                 # ver pedidos: quién, modelo, tokens
+docker compose up -d --build deepseek-api   # aplicar cambios de código
+docker logs -f deepseek-api                 # ver pedidos: quién, modelo, tokens
 ```
 
 Cada pedido deja una línea en el log con quién lo hizo (`X-Caller` o la IP),

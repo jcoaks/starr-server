@@ -7,7 +7,6 @@ Servidor de medios basado en Docker Compose que combina:
 - `Radarr` para gestión de películas
 - `Sonarr` para gestión de series
 - `Flaresolverr` para resolver captchas en búsquedas web
-- `Warp` como proxy SOCKS5 (ya no lo usan el bot ni `claude-api`)
 - Un bot de Telegram con IA para buscar y agregar películas, series y episodios
 
 ## Qué hace este proyecto
@@ -58,7 +57,7 @@ DEEPSEEK_API_KEY=tu_api_key_de_deepseek
 RADARR_API_KEY=tu_api_key_de_radarr
 SONARR_API_KEY=tu_api_key_de_sonarr
 PLEX_TOKEN=tu_token_de_plex   # opcional, para preguntar qué hay en Plex
-CLAUDE_API_TOKEN=un_secreto_largo   # opcional, para el servicio claude-api
+DEEPSEEK_API_TOKEN=un_secreto_largo   # opcional, para el servicio deepseek-api
 ```
 
 3. Ajusta los valores de zona horaria si es necesario en `docker-compose.yml` (`TZ=America/Caracas`) y las carpetas de medios y descargas (`/srv/data/...`).
@@ -94,14 +93,14 @@ El bot interpreta la intención, busca resultados y ejecuta las acciones necesar
 ## Variables de entorno
 
 - `TELEGRAM_BOT_TOKEN` - token del bot de Telegram
-- `DEEPSEEK_API_KEY` - clave de API de DeepSeek (la usan el bot y `claude-api`)
+- `DEEPSEEK_API_KEY` - clave de API de DeepSeek (la usan el bot y `deepseek-api`)
 - `RADARR_API_KEY` - clave de API para Radarr
 - `SONARR_API_KEY` - clave de API para Sonarr
 - `RADARR_URL` - URL interna de Radarr en el stack (por defecto `http://radarr:7878`)
 - `SONARR_URL` - URL interna de Sonarr en el stack (por defecto `http://sonarr:8989`)
 - `PLEX_TOKEN` - token de Plex (opcional); sin él, el bot no puede consultar qué hay en la biblioteca. Se obtiene abriendo "Ver XML" de cualquier item en Plex Web y copiando el valor de `X-Plex-Token` de la URL
 - `PLEX_URL` - URL de Plex (por defecto `http://host.docker.internal:32400`, porque Plex corre en el host, fuera de Docker)
-- `CLAUDE_API_TOKEN` - secreto compartido que otros servicios mandan para usar `claude-api` (ver abajo)
+- `DEEPSEEK_API_TOKEN` - secreto compartido que otros servicios mandan para usar `deepseek-api` (ver abajo)
 
 ## Notas importantes
 
@@ -113,20 +112,20 @@ El bot interpreta la intención, busca resultados y ejecuta las acciones necesar
 
 Este proyecto se publica bajo la licencia MIT, lo que permite a cualquiera descargarlo, usarlo, modificarlo y distribuirlo libremente.
 
-## claude-api: LLM para otros servicios de la casa
+## deepseek-api: LLM para otros servicios de la casa
 
-El servicio `claude-api` (el nombre es histórico: ahora habla con DeepSeek, sin
+El servicio `deepseek-api` (antes `claude-api`; ahora habla con DeepSeek, sin
 proxy) hace de puente para que otras apps y servicios de la casa (por ejemplo
 wan-monitor) le pidan textos al modelo con una simple petición HTTP, sin API
 key propia:
 
 ```bash
 curl -s -X POST http://plexserver:8787/ask \
-  -H "Authorization: Bearer $CLAUDE_API_TOKEN" \
+  -H "Authorization: Bearer $DEEPSEEK_API_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"prompt": "Saluda en una frase corta", "effort": "low"}'
 ```
 
 Referencia completa (direcciones, campos, errores, ejemplos en Python y
 JavaScript, y recomendaciones para construir una app encima):
-[claude-api/README.md](claude-api/README.md).
+[deepseek-api/README.md](deepseek-api/README.md).
