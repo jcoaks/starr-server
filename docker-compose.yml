@@ -82,7 +82,7 @@ services:
     container_name: telegram-bot
     environment:
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY}
       - RADARR_URL=http://radarr:7878
       - RADARR_API_KEY=${RADARR_API_KEY}
       - SONARR_URL=http://sonarr:8989
@@ -95,18 +95,16 @@ services:
     restart: unless-stopped
   # ============================================
   # CLAUDE API — Puente para que otros servicios (ej. wan-monitor) le pidan
-  # mensajes a Claude saliendo por warp. Ver claude-api/server.py.
+  # textos al LLM (DeepSeek). Ver claude-api/server.py.
   # ============================================
   claude-api:
     build: ./claude-api
     container_name: claude-api
     environment:
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY}
       - CLAUDE_API_TOKEN=${CLAUDE_API_TOKEN}
     ports:
       - 8787:8787       # Solo LAN: no abrir en el router
-    depends_on:
-      - warp
     restart: unless-stopped
   flaresolverr:
     image: ghcr.io/flaresolverr/flaresolverr:latest

@@ -7,14 +7,14 @@ Servidor de medios basado en Docker Compose que combina:
 - `Radarr` para gestión de películas
 - `Sonarr` para gestión de series
 - `Flaresolverr` para resolver captchas en búsquedas web
-- `Warp` como proxy SOCKS5 para las solicitudes de red
+- `Warp` como proxy SOCKS5 (ya no lo usan el bot ni `claude-api`)
 - Un bot de Telegram con IA para buscar y agregar películas, series y episodios
 
 ## Qué hace este proyecto
 
 Este proyecto monta un media server completo que permite buscar y descargar contenido multimedia mediante una interfaz de chat en Telegram.
 
-El bot usa la API de Claude de Anthropic para interpretar mensajes naturales en español y luego interactúa con Radarr y Sonarr para: 
+El bot usa la API de DeepSeek para interpretar mensajes naturales en español y luego interactúa con Radarr y Sonarr para: 
 
 - buscar películas por nombre
 - agregar películas a Radarr
@@ -29,14 +29,13 @@ El bot usa la API de Claude de Anthropic para interpretar mensajes naturales en 
 - interacción vía bot de Telegram
 - uso de APIs de Radarr y Sonarr
 - opciones de descarga automática a través de indexadores configurados en Prowlarr
-- proxy WARP para tráfico de red saliente del bot
 
 ## Requisitos
 
 - Docker
 - Docker Compose
 - Token de Telegram Bot
-- API key de Anthropic
+- API key de DeepSeek
 - API key de Radarr
 - API key de Sonarr
 
@@ -55,7 +54,7 @@ El bot usa la API de Claude de Anthropic para interpretar mensajes naturales en 
 
 ```env
 TELEGRAM_BOT_TOKEN=tu_token_de_telegram
-ANTHROPIC_API_KEY=tu_api_key_de_anthropic
+DEEPSEEK_API_KEY=tu_api_key_de_deepseek
 RADARR_API_KEY=tu_api_key_de_radarr
 SONARR_API_KEY=tu_api_key_de_sonarr
 PLEX_TOKEN=tu_token_de_plex   # opcional, para preguntar qué hay en Plex
@@ -95,7 +94,7 @@ El bot interpreta la intención, busca resultados y ejecuta las acciones necesar
 ## Variables de entorno
 
 - `TELEGRAM_BOT_TOKEN` - token del bot de Telegram
-- `ANTHROPIC_API_KEY` - clave de API para Anthropic
+- `DEEPSEEK_API_KEY` - clave de API de DeepSeek (la usan el bot y `claude-api`)
 - `RADARR_API_KEY` - clave de API para Radarr
 - `SONARR_API_KEY` - clave de API para Sonarr
 - `RADARR_URL` - URL interna de Radarr en el stack (por defecto `http://radarr:7878`)
@@ -106,7 +105,7 @@ El bot interpreta la intención, busca resultados y ejecuta las acciones necesar
 
 ## Notas importantes
 
-- El bot usa la API de Claude (`claude-haiku-4-5-20251001`) y ejecuta llamadas a `search_movie`, `add_movie`, `search_series`, `add_series`, `search_episode` y `download_episode`.
+- El bot usa la API de DeepSeek (`deepseek-flash`, sin thinking; configurable con `DEEPSEEK_MODEL`) y ejecuta llamadas a `search_movie`, `add_movie`, `search_series`, `add_series`, `search_episode` y `download_episode`.
 - Las descargas se gestionan a través de Radarr y Sonarr, por lo que es necesario tenerlos correctamente configurados con root folders y perfiles de calidad en su propia interfaz.
 - La configuración de descargas y el comportamiento de indexadores se define en Prowlarr y en las propias aplicaciones de Radarr/Sonarr.
 
@@ -114,12 +113,12 @@ El bot interpreta la intención, busca resultados y ejecuta las acciones necesar
 
 Este proyecto se publica bajo la licencia MIT, lo que permite a cualquiera descargarlo, usarlo, modificarlo y distribuirlo libremente.
 
-## claude-api: Claude para otros servicios de la casa
+## claude-api: LLM para otros servicios de la casa
 
-Desde esta red Claude solo responde saliendo por `warp`. El servicio
-`claude-api` hace de puente para que otras apps y servicios de la casa (por
-ejemplo wan-monitor) le pidan textos a Claude con una simple petición HTTP,
-sin API key ni proxy propios:
+El servicio `claude-api` (el nombre es histórico: ahora habla con DeepSeek, sin
+proxy) hace de puente para que otras apps y servicios de la casa (por ejemplo
+wan-monitor) le pidan textos al modelo con una simple petición HTTP, sin API
+key propia:
 
 ```bash
 curl -s -X POST http://plexserver:8787/ask \

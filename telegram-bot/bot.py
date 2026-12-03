@@ -2,7 +2,7 @@ import os
 import json
 import logging
 import httpx
-import anthropic
+from openai import OpenAI
 from telegram import Update
 from telegram.ext import (
     ApplicationBuilder,
@@ -25,11 +25,12 @@ SONARR_API_KEY = os.environ["SONARR_API_KEY"]
 PLEX_URL = os.environ.get("PLEX_URL", "http://host.docker.internal:32400")
 PLEX_TOKEN = os.environ.get("PLEX_TOKEN", "")
 
-client = anthropic.Anthropic(
-    http_client=httpx.Client(
-        proxy="socks5://warp:1080",
-        timeout=30,
-    )
+# DeepSeek responde directo desde esta red: no hace falta pasar por warp.
+DEEPSEEK_MODEL = os.environ.get("DEEPSEEK_MODEL", "deepseek-flash")
+client = OpenAI(
+    api_key=os.environ["DEEPSEEK_API_KEY"],
+    base_url="https://api.deepseek.com",
+    timeout=60,
 )
 http = httpx.Client(timeout=30)
 
@@ -293,7 +294,7 @@ def check_plex(query: str, season: int | None = None, episode: int | None = None
     return {"movies": movies, "shows": shows, "found": bool(movies or shows)}
 
 
-# ── Definición de tools para Claude ────────────────────────
+# ── Definición de tools para el modelo ────────────────────────
 
 TOOLS = [
     {
@@ -425,6 +426,20 @@ TOOLS = [
     },
 ]
 
+def _to_openai_tools(tools: list[dict]) -> list[dict]:
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": t["name"],
+                "description": t["description"],
+                "parameters": t["input_schema"],
+            },
+        }
+        for t in tools
+    ]
+
+
 SYSTEM_PROMPT = """Sos un asistente de media server. Ayudás al usuario a buscar y descargar 
 películas y series. 
 
@@ -466,6 +481,8 @@ Reglas:
 """
 
 # ── Historial de conversación por chat ─────────────────────
+OPENAI_TOOLS = _to_openai_tools(TOOLS)
+
 conversations: dict[int, list] = {}
 MAX_HISTORY = 20
 
@@ -479,18 +496,16 @@ def get_history(chat_id: int) -> list:
 # ── Procesar con Claude ───────────────────────────────────
 
 def trim_history(history: list) -> None:
-    """Recorta el historial a MAX_HISTORY sin partir pares tool_use/tool_result.
+    """Recorta el historial a MAX_HISTORY sin partir pares tool_calls/tool.
 
-    El historial tiene que empezar con un mensaje de texto del usuario: si el
-    corte deja al principio un tool_result (cuyo tool_use quedó afuera), la API
-    responde 400 "unexpected tool_use_id".
+    El historial tiene que empezar con un mensaje del usuario: si el corte deja
+    al principio un mensaje `tool` (cuyo assistant con tool_calls quedó afuera),
+    la API responde 400.
     """
     if len(history) <= MAX_HISTORY:
         return
     start = len(history) - MAX_HISTORY
-    while start < len(history) and not (
-        history[start]["role"] == "user" and isinstance(history[start]["content"], str)
-    ):
+    while start < len(history) and history[start]["role"] != "user":
         start += 1
     history[:] = history[start:]
 
@@ -504,97 +519,105 @@ def process_with_claude(chat_id: int, user_message: str) -> str:
         return _run_turn(history)
     except Exception:
         # Deshacer el turno incompleto para no dejar el historial corrupto
-        # (ej. un tool_use sin su tool_result)
+        # (ej. un tool_calls sin sus mensajes `tool`)
         del history[turn_start:]
         raise
     finally:
         trim_history(history)
 
 
-def _run_turn(history: list) -> str:
-    response = client.messages.create(
-        model="claude-haiku-4-5-20251001",
+def _call_model(history: list):
+    # Sin thinking: elegir tools y redactar la respuesta no lo necesita, y así
+    # no hay que devolver reasoning_content en cada turno.
+    return client.chat.completions.create(
+        model=DEEPSEEK_MODEL,
         max_tokens=1024,
-        system=SYSTEM_PROMPT,
-        tools=TOOLS,
-        messages=history,
+        messages=[{"role": "system", "content": SYSTEM_PROMPT}, *history],
+        tools=OPENAI_TOOLS,
+        extra_body={"thinking": {"type": "disabled"}},
     )
 
+
+def _run_tool(tool_name: str, tool_input: dict) -> dict:
+    if tool_name == "check_plex":
+        return check_plex(
+            tool_input["query"],
+            tool_input.get("season"),
+            tool_input.get("episode"),
+        )
+    if tool_name == "search_movie":
+        return search_movie(tool_input["query"])
+    if tool_name == "add_movie":
+        return add_movie(tool_input["tmdb_id"])
+    if tool_name == "search_series":
+        return search_series(tool_input["query"])
+    if tool_name == "add_series":
+        return add_series(
+            tool_input["tvdb_id"],
+            only_future=tool_input.get("only_future", False),
+        )
+    if tool_name == "search_episode":
+        return search_episode(
+            tool_input["tvdb_id"],
+            tool_input["season"],
+            tool_input["episode"],
+        )
+    if tool_name == "download_episode":
+        return download_episode(tool_input["episode_id"])
+    return {"error": f"Tool desconocido: {tool_name}"}
+
+
+def _run_turn(history: list) -> str:
+    response = _call_model(history)
+
     # Procesar tool calls en loop
-    while response.stop_reason == "tool_use":
-        # Obtener el bloque de tool use
-        tool_blocks = [b for b in response.content if b.type == "tool_use"]
-        text_blocks = [b for b in response.content if b.type == "text"]
+    while response.choices[0].message.tool_calls:
+        message = response.choices[0].message
 
-        # Agregar respuesta del asistente al historial
-        history.append({"role": "assistant", "content": response.content})
+        # Agregar respuesta del asistente al historial (como dict plano)
+        history.append(
+            {
+                "role": "assistant",
+                "content": message.content or "",
+                "tool_calls": [
+                    {
+                        "id": tc.id,
+                        "type": "function",
+                        "function": {
+                            "name": tc.function.name,
+                            "arguments": tc.function.arguments,
+                        },
+                    }
+                    for tc in message.tool_calls
+                ],
+            }
+        )
 
-        # Ejecutar cada tool call
-        tool_results = []
-        for tool_block in tool_blocks:
-            tool_name = tool_block.name
-            tool_input = tool_block.input
-
-            logger.info(f"Tool call: {tool_name}({tool_input})")
-
+        # Ejecutar cada tool call; cada una necesita su mensaje `tool`
+        for tc in message.tool_calls:
+            tool_name = tc.function.name
             try:
-                if tool_name == "check_plex":
-                    result = check_plex(
-                        tool_input["query"],
-                        tool_input.get("season"),
-                        tool_input.get("episode"),
-                    )
-                elif tool_name == "search_movie":
-                    result = search_movie(tool_input["query"])
-                elif tool_name == "add_movie":
-                    result = add_movie(tool_input["tmdb_id"])
-                elif tool_name == "search_series":
-                    result = search_series(tool_input["query"])
-                elif tool_name == "add_series":
-                    result = add_series(
-                        tool_input["tvdb_id"],
-                        only_future=tool_input.get("only_future", False),
-                    )
-                elif tool_name == "search_episode":
-                    result = search_episode(
-                        tool_input["tvdb_id"],
-                        tool_input["season"],
-                        tool_input["episode"],
-                    )
-                elif tool_name == "download_episode":
-                    result = download_episode(tool_input["episode_id"])
-                else:
-                    result = {"error": f"Tool desconocido: {tool_name}"}
+                # `arguments` es un string JSON y puede venir inválido
+                tool_input = json.loads(tc.function.arguments or "{}")
+                logger.info(f"Tool call: {tool_name}({tool_input})")
+                result = _run_tool(tool_name, tool_input)
             except Exception as e:
                 logger.error(f"Error en {tool_name}: {e}")
                 result = {"error": str(e)}
 
-            tool_results.append(
+            history.append(
                 {
-                    "type": "tool_result",
-                    "tool_use_id": tool_block.id,
+                    "role": "tool",
+                    "tool_call_id": tc.id,
                     "content": json.dumps(result, ensure_ascii=False),
                 }
             )
 
-        history.append({"role": "user", "content": tool_results})
+        # Siguiente iteración con el modelo
+        response = _call_model(history)
 
-        # Siguiente iteración con Claude
-        response = client.messages.create(
-            model="claude-haiku-4-5-20251001",
-            max_tokens=1024,
-            system=SYSTEM_PROMPT,
-            tools=TOOLS,
-            messages=history,
-        )
-
-    # Extraer texto final
-    final_text = ""
-    for block in response.content:
-        if hasattr(block, "text"):
-            final_text += block.text
-
-    history.append({"role": "assistant", "content": response.content})
+    final_text = response.choices[0].message.content or ""
+    history.append({"role": "assistant", "content": final_text})
     return final_text
 
 

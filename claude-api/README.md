@@ -1,12 +1,15 @@
 # claude-api
 
-Servicio HTTP de la casa para pedirle textos a Claude. Corre en starr-server
-(en el servidor `plexserver`) y es la única pieza que habla con Anthropic: usa
-la `ANTHROPIC_API_KEY` de starr-server y sale por el proxy `warp` (EE.UU.),
-que es la única forma en que Claude responde desde esta red.
+Servicio HTTP de la casa para pedirle textos a un LLM. Corre en starr-server
+(en el servidor `plexserver`) y es la única pieza que habla con la API de
+DeepSeek: usa la `DEEPSEEK_API_KEY` de starr-server y sale directo, sin proxy.
+
+> El nombre `claude-api` y el contrato de `/ask` vienen de cuando esto usaba
+> Claude de Anthropic por warp. Se mantuvieron para no romper a los servicios
+> que ya lo usan. La versión anterior vive en la rama `api-anthropic`.
 
 Cualquier app o servicio de la casa puede usarlo con una petición HTTP, sin
-API key de Anthropic, sin SDK y sin proxy propios. Hoy lo usa wan-monitor para
+API key, sin SDK y sin proxy propios. Hoy lo usa wan-monitor para
 redactar sus avisos de Telegram.
 
 ## Resumen rápido
@@ -41,7 +44,7 @@ contenedor hay que declararlo en su `docker-compose.yml`:
 ```
 
 Es solo para la red local. **No abras el puerto 8787 en el router**: quien
-tenga acceso puede gastar en tu cuenta de Anthropic.
+tenga acceso puede gastar en tu cuenta de DeepSeek.
 
 ## Autenticación
 
@@ -60,7 +63,7 @@ coincide, la respuesta es `401`.
 ### `GET /health`
 
 Sin autenticación. Responde `200 {"ok": true}` si el servicio está arriba. No
-verifica que Claude ni warp respondan: para eso hay que hacer un `/ask`.
+verifica que DeepSeek responda: para eso hay que hacer un `/ask`.
 
 ### `POST /ask`
 
@@ -71,10 +74,10 @@ Manda un mensaje a Claude y devuelve el texto de la respuesta. Cuerpo JSON
 |---|---|---|---|---|
 | `prompt` | texto | **sí** | | El mensaje del usuario. |
 | `system` | texto | no | (ninguno) | Instrucciones de sistema: rol, tono, formato de salida, reglas. |
-| `model` | texto | no | `claude-opus-5-5` | Modelo de Claude (ver [Modelos](#modelos)). |
-| `effort` | texto | no | el del modelo (`medium` en Opus 5.5) | Cuánto razona antes de responder: `low`, `medium`, `high`, `xhigh` o `max`. Más alto = mejor en tareas difíciles, pero más lento y caro. |
+| `model` | texto | no | `deepseek-flash` | Modelo de DeepSeek (ver [Modelos](#modelos)). |
+| `effort` | texto | no | el del modelo (thinking activo, `high`) | Cuánto razona antes de responder: `low`, `medium`, `high`, `xhigh` o `max`. DeepSeek solo distingue tres niveles: `low`→low, `medium`/`high`/`xhigh`→high, `max`→max. Más alto = mejor en tareas difíciles, pero más lento y caro. |
 | `max_tokens` | número | no | `1024` | Tope de tokens que puede generar, **incluido el razonamiento interno**. Tope del servidor: `4096`; si pides más, se recorta a 4096. |
-| `timeout` | número (segundos) | no | `60` | Cuánto espera el servicio a Claude antes de rendirse con `504`. |
+| `timeout` | número (segundos) | no | `60` | Cuánto espera el servicio al modelo antes de rendirse con `504`. |
 
 Encabezado opcional: `X-Caller: nombre-de-tu-app`. Solo sirve para que los
 logs del servicio digan quién hizo cada pedido.
@@ -84,8 +87,8 @@ logs del servicio digan quién hizo cada pedido.
 | Campo | Qué es |
 |---|---|
 | `text` | La respuesta de Claude, en texto plano. Puede venir vacía. |
-| `stop_reason` | Por qué terminó: `end_turn` (normal), `max_tokens` (se quedó sin tokens; el texto puede estar cortado o vacío), `refusal` (Claude se negó a responder), `stop_sequence`. |
-| `request_id` | ID del pedido en Anthropic, útil para depurar. |
+| `stop_reason` | Por qué terminó: `end_turn` (normal), `max_tokens` (se quedó sin tokens; el texto puede estar cortado o vacío), `refusal` (el filtro de contenido cortó la respuesta), `stop_sequence`. |
+| `request_id` | ID de la respuesta en DeepSeek, útil para depurar. |
 | `usage.input_tokens` / `usage.output_tokens` | Tokens consumidos (lo que se cobra). |
 
 **Revisa siempre `stop_reason`**: un `200` con `max_tokens` o `refusal` no es
@@ -100,13 +103,12 @@ Todos vienen como JSON con un campo `error` (en español):
 | `400` | Cuerpo inválido: JSON roto, falta `prompt`, `effort` desconocido, cuerpo vacío o > 200 KB | `'prompt' es obligatorio y debe ser texto` |
 | `401` | Token ausente o incorrecto | `token inválido` |
 | `404` | Ruta que no existe | `no encontrado` |
-| `502` | Anthropic respondió con error (trae además `detail` con el mensaje original), o no se pudo llegar a Anthropic | `la API respondió 529` / `no se pudo conectar con la API (¿warp caído?)` |
-| `504` | Claude no respondió dentro de `timeout` | `Claude no respondió a tiempo` |
+| `502` | DeepSeek respondió con error (trae además `detail` con el mensaje original), o no se pudo llegar a la API | `la API respondió 429` / `no se pudo conectar con la API de DeepSeek` |
+| `504` | El modelo no respondió dentro de `timeout` | `el modelo no respondió a tiempo` |
 
-Si warp falla al conectar (pasa a ratos, aunque no haya cortes), el servicio
-reintenta solo hasta 3 veces, cada 2 s, siempre dentro del `timeout` del
-pedido. Si aun así no conecta, responde `502` "¿warp caído?". No reintenta los
-errores de Anthropic (`502` con `detail`) ni los `504`: si tu app quiere
+Si la conexión con la API falla, el servicio reintenta solo hasta 2 veces,
+cada 2 s, siempre dentro del `timeout` del pedido. Si aun así no conecta,
+responde `502`. No reintenta los errores de DeepSeek (`502` con `detail`) ni los `504`: si tu app quiere
 reintentarlos, lo hace ella (con una pausa de unos segundos).
 
 ## Ejemplos
@@ -176,8 +178,8 @@ async function askClaude(prompt, { system, effort = "low", maxTokens = 2048, tim
   Para una conversación, la app guarda el historial y lo incluye en `prompt`
   (por ejemplo: "Conversación hasta ahora: ... Usuario: ..."), o resume lo
   anterior para que no crezca sin límite.
-- **El razonamiento gasta `max_tokens`.** Opus 5.5 siempre razona un poco
-  antes de responder, y eso cuenta dentro de `max_tokens`. Con valores bajos
+- **El razonamiento gasta `max_tokens`.** DeepSeek razona por defecto
+  (thinking activo) antes de responder, y eso cuenta dentro de `max_tokens`. Con valores bajos
   la respuesta puede salir vacía y con `stop_reason: "max_tokens"`. Para
   respuestas cortas usa `effort: "low"` y `max_tokens` de 1024 a 2048; para
   respuestas largas, 4096.
@@ -190,26 +192,24 @@ async function askClaude(prompt, { system, effort = "low", maxTokens = 2048, tim
   borrador, lo critica y lo reescribe). Dile en `system` que su respuesta se
   muestra tal cual y que escriba solo la versión final, y descarta respuestas
   con una forma inesperada (más largas de lo pedido, con saltos de línea, etc.).
-- **Latencia.** Por el salto a través de warp, cuenta con varios segundos por
-  respuesta (más con `effort` alto). Usa timeouts generosos (30-60 s) y
+- **Latencia.** Cuenta con varios segundos por respuesta (más con `effort`
+  alto). Usa timeouts generosos (30-60 s) y
   muestra un indicador de "pensando" si hay un usuario esperando.
-- **Ten un plan B.** warp a veces se cae o tarda: si la función de la app es
+- **Ten un plan B.** La API a veces falla o tarda: si la función de la app es
   importante, que siga funcionando sin la respuesta de Claude (como hace
   wan-monitor, que manda el aviso estático).
-- **Costo.** Todo se cobra a la cuenta de Anthropic de starr-server. Para
-  tareas simples y de mucho volumen, considera un modelo más barato.
+- **Costo.** Todo se cobra a la cuenta de DeepSeek de starr-server.
 
 ## Modelos
 
-Se pasa en `model`. Si no se manda, se usa `claude-opus-5-5`.
+Se pasa en `model`. Si no se manda, se usa `deepseek-flash`.
 
 | Modelo | `model` | Cuándo usarlo |
 |---|---|---|
-| Claude Opus 5.5 | `claude-opus-5-5` | Default. El mejor para casi todo. |
-| Claude Sonnet 5.5 | `claude-sonnet-5-5` | Más barato y rápido; muy bueno para tareas del día a día. |
-| Claude Haiku 5.5 | `claude-haiku-5-5` | El más barato; clasificar, extraer datos, respuestas simples en volumen. |
+| DeepSeek V4.1 Flash | `deepseek-flash` | Default. Rápido y barato; sirve para casi todo. |
+| DeepSeek V4 Pro | `deepseek-v4-pro` | Más capaz, para tareas difíciles. |
 
-Un nombre de modelo inválido devuelve `502` con el mensaje de Anthropic en
+Un nombre de modelo inválido devuelve `502` con el mensaje de DeepSeek en
 `detail`.
 
 ## Operación (en el servidor)
@@ -218,14 +218,14 @@ Configuración (en el `.env` de starr-server / `docker-compose.yml`):
 
 | Variable | Default | Para qué |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | (obligatoria) | Key de Anthropic, la misma que usa el bot de Telegram. |
+| `DEEPSEEK_API_KEY` | (obligatoria) | Key de DeepSeek, la misma que usa el bot de Telegram. |
 | `CLAUDE_API_TOKEN` | (obligatoria) | El secreto compartido que mandan las apps. |
-| `CLAUDE_DEFAULT_MODEL` | `claude-opus-5-5` | Modelo cuando el pedido no trae `model`. |
+| `CLAUDE_DEFAULT_MODEL` | `deepseek-flash` | Modelo cuando el pedido no trae `model`. |
 | `CLAUDE_DEFAULT_MAX_TOKENS` | `1024` | `max_tokens` cuando el pedido no lo trae. |
 | `CLAUDE_MAX_TOKENS_CAP` | `4096` | Tope de `max_tokens` por pedido. |
 | `CLAUDE_DEFAULT_TIMEOUT` | `60` | `timeout` cuando el pedido no lo trae. |
-| `CLAUDE_PROXY` | `socks5://warp:1080` | Proxy de salida hacia Anthropic. |
-| `CLAUDE_CONNECT_RETRIES` | `3` | Reintentos si warp no conecta. |
+| `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | URL base de la API. |
+| `CLAUDE_CONNECT_RETRIES` | `2` | Reintentos si la conexión falla. |
 | `CLAUDE_CONNECT_RETRY_DELAY` | `2` | Segundos entre esos reintentos. |
 
 Comandos útiles (en `~/starr-server`):
@@ -233,7 +233,6 @@ Comandos útiles (en `~/starr-server`):
 ```bash
 docker compose up -d --build claude-api   # aplicar cambios de código
 docker logs -f claude-api                 # ver pedidos: quién, modelo, tokens
-docker restart warp                       # si los pedidos dan 502 "¿warp caído?"
 ```
 
 Cada pedido deja una línea en el log con quién lo hizo (`X-Caller` o la IP),
