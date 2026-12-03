@@ -477,6 +477,8 @@ Reglas:
 - Mostrá máximo 3-5 resultados para elegir
 - Usá emojis para que sea amigable (🎬 películas, 📺 series, ✅ confirmado, etc.)
 - Todo se descarga en 1080p automáticamente
+- Escribí texto plano: no uses Markdown (nada de **negritas**, _cursivas_, # títulos ni `código`);
+  Telegram muestra esos símbolos tal cual. Para listas usá números o guiones simples
 """
 
 # ── Historial de conversación por chat ─────────────────────
@@ -641,7 +643,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.chat.send_action("typing")
 
     try:
-        reply = process_message(chat_id, user_msg)
+        # Red de seguridad: si el modelo igual manda negritas, no mostrar los asteriscos
+        reply = process_message(chat_id, user_msg).replace("**", "")
         await update.message.reply_text(reply)
     except Exception as e:
         logger.error(f"Error: {e}")
