@@ -46,6 +46,7 @@ services:
       - PUID=1000
       - PGID=1000
       - TZ=America/Caracas
+      - UMASK=002       # archivos con escritura de grupo, para que Plex pueda borrarlos
     volumes:
       - ./config/radarr:/config
       - /srv/data/media/movies:/movies
@@ -64,6 +65,7 @@ services:
       - PUID=1000
       - PGID=1000
       - TZ=America/Caracas
+      - UMASK=002       # archivos con escritura de grupo, para que Plex pueda borrarlos
     volumes:
       - ./config/sonarr:/config
       - /srv/data/media/tv:/tv
